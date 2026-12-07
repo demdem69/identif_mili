@@ -1,0 +1,265 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { Group, Vehicle } from '../types';
+import { fetchVehiclePhotos } from '../lib/wikipedia';
+
+interface ExplorerProps {
+  vehicles: Vehicle[];
+}
+
+const GROUPS: (Group | 'Tous')[] = ['Tous', 'Terrestre', 'Aérien'];
+
+export default function Explorer({ vehicles }: ExplorerProps) {
+  const [search, setSearch] = useState('');
+  const [group, setGroup] = useState<Group | 'Tous'>('Tous');
+  const [sub, setSub] = useState('Tous');
+  const [selected, setSelected] = useState<Vehicle | null>(null);
+  const [photos, setPhotos] = useState<string[]>([]);
+  const [photosLoading, setPhotosLoading] = useState(false);
+  const [imgIdx, setImgIdx] = useState(0);
+  const scrollRef = useRef(0);
+
+  const subs = useMemo(() => {
+    if (group === 'Tous') return [];
+    return Array.from(new Set(vehicles.filter(v => v.category === group).map(v => v.subCategory))).sort();
+  }, [group, vehicles]);
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return vehicles.filter(v => {
+      const okSearch = !q ||
+        v.name.toLowerCase().includes(q) ||
+        v.country.toLowerCase().includes(q) ||
+        v.subCategory.toLowerCase().includes(q);
+      const okGroup = group === 'Tous' || v.category === group;
+      const okSub = sub === 'Tous' || v.subCategory === sub;
+      return okSearch && okGroup && okSub;
+    });
+  }, [vehicles, search, group, sub]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSelected(null);
+      if (!selected || photos.length < 2) return;
+      if (e.key === 'ArrowRight') setImgIdx(i => (i + 1) % photos.length);
+      if (e.key === 'ArrowLeft') setImgIdx(i => (i - 1 + photos.length) % photos.length);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [selected, photos.length]);
+
+  useEffect(() => {
+    setImgIdx(0);
+    setPhotos([]);
+    if (selected) {
+      scrollRef.current = window.scrollY;
+      document.body.style.overflow = 'hidden';
+      setPhotosLoading(true);
+      fetchVehiclePhotos(selected)
+        .then(setPhotos)
+        .catch(() => setPhotos(selected.thumbnail ? [selected.thumbnail] : []))
+        .finally(() => setPhotosLoading(false));
+    } else {
+      document.body.style.overflow = '';
+      window.scrollTo(0, scrollRef.current);
+    }
+    return () => { document.body.style.overflow = ''; };
+  }, [selected]);
+
+  return (
+    <div className="max-w-6xl mx-auto px-4 pt-8 pb-16 animate-fade-up">
+      <div className="mb-8">
+        <h2 className="font-display text-3xl sm:text-4xl font-bold tracking-tight mb-1">Explorer la base</h2>
+        <p className="text-zinc-500 text-sm">
+          {filtered.length} véhicule{filtered.length > 1 ? 's' : ''} · source Wikipédia / Commons
+        </p>
+      </div>
+
+      <div className="glass border border-white/5 rounded-3xl p-3 sm:p-4 mb-8 flex flex-col gap-3">
+        <div className="relative">
+          <svg viewBox="0 0 24 24" className="w-5 h-5 absolute left-4 top-1/2 -translate-y-1/2 text-zinc-500" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
+            <circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" />
+          </svg>
+          <input
+            value={search}
+            onChange={e => setSearch(e.target.value)}
+            placeholder="Rechercher un véhicule, un pays…"
+            className="w-full bg-white/5 border border-white/5 rounded-2xl pl-11 pr-4 py-3 text-sm outline-none focus:border-accent/50 focus:bg-white/[0.07] transition-colors placeholder:text-zinc-600"
+          />
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex bg-white/5 border border-white/5 rounded-full p-1">
+            {GROUPS.map(g => (
+              <button
+                key={g}
+                onClick={() => { setGroup(g); setSub('Tous'); }}
+                className={`px-4 py-1.5 rounded-full text-[11px] font-bold uppercase tracking-wider transition-all ${
+                  group === g ? 'bg-accent text-ink' : 'text-zinc-400 hover:text-zinc-100'
+                }`}
+              >
+                {g}
+              </button>
+            ))}
+          </div>
+
+          {subs.length > 0 && (
+            <div className="flex gap-2 overflow-x-auto pb-1 flex-1 [scrollbar-width:thin]">
+              <Chip active={sub === 'Tous'} onClick={() => setSub('Tous')}>Tous</Chip>
+              {subs.map(s => <Chip key={s} active={sub === s} onClick={() => setSub(s)}>{s}</Chip>)}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {filtered.length === 0 ? (
+        <div className="py-24 text-center border border-dashed border-white/10 rounded-3xl text-zinc-600 text-xs font-bold uppercase tracking-[0.3em]">
+          Aucun résultat
+        </div>
+      ) : (
+        <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-3 sm:gap-5">
+          {filtered.map(v => (
+            <button
+              key={v.id}
+              onClick={() => setSelected(v)}
+              className="group text-left rounded-3xl overflow-hidden bg-zinc-900/60 border border-white/5 hover:border-accent/40 hover:-translate-y-1 transition-all duration-300 active:scale-[0.98]"
+            >
+              <div className="relative aspect-[4/3] bg-zinc-950 overflow-hidden">
+                {v.thumbnail ? (
+                  <img
+                    src={v.thumbnail}
+                    alt={v.name}
+                    loading="lazy"
+                    className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-700"
+                  />
+                ) : (
+                  <div className="w-full h-full flex items-center justify-center text-zinc-800">
+                    <svg viewBox="0 0 24 24" className="w-10 h-10" fill="none" stroke="currentColor" strokeWidth="1.4"><rect x="3" y="7" width="18" height="11" rx="2"/><path d="M8 7l2-3h4l2 3"/></svg>
+                  </div>
+                )}
+                <div className="absolute inset-0 bg-gradient-to-t from-zinc-950/90 via-transparent to-transparent" />
+                <span className={`absolute top-2.5 left-2.5 text-[8px] font-mono font-semibold uppercase tracking-widest px-2 py-1 rounded-full backdrop-blur-md border ${
+                  v.category === 'Terrestre'
+                    ? 'bg-lime-400/15 text-lime-300 border-lime-400/20'
+                    : 'bg-sky-400/15 text-sky-300 border-sky-400/20'
+                }`}>
+                  {v.category}
+                </span>
+                <div className="absolute bottom-2.5 left-3 right-3">
+                  <div className="font-display font-semibold text-sm text-white leading-tight line-clamp-2 group-hover:text-accent transition-colors">
+                    {v.name}
+                  </div>
+                </div>
+              </div>
+              <div className="px-3 py-2.5 flex items-center justify-between gap-2">
+                <span className="text-[9px] font-mono uppercase tracking-wider text-zinc-500 truncate">{v.subCategory}</span>
+                {v.country && <span className="text-[9px] text-zinc-400 truncate">{v.country}</span>}
+              </div>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {selected && (
+        <div
+          className="fixed inset-0 z-[100] bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-6 animate-pop"
+          onClick={() => setSelected(null)}
+        >
+          <div
+            className="bg-zinc-900 border border-white/10 rounded-t-3xl sm:rounded-3xl w-full max-w-2xl max-h-[92vh] overflow-y-auto shadow-2xl"
+            onClick={e => e.stopPropagation()}
+          >
+            <div className="relative aspect-video bg-black flex items-center justify-center group">
+              {photosLoading ? (
+                <span className="w-9 h-9 rounded-full border-2 border-white/10 border-t-accent animate-spin" />
+              ) : photos.length > 0 ? (
+                <img src={photos[imgIdx]} alt={selected.name} className="w-full h-full object-contain p-3" />
+              ) : (
+                <svg viewBox="0 0 24 24" className="w-14 h-14 text-zinc-800" fill="none" stroke="currentColor" strokeWidth="1.2"><rect x="3" y="7" width="18" height="11" rx="2"/><path d="M8 7l2-3h4l2 3"/></svg>
+              )}
+
+              {photos.length > 1 && (
+                <>
+                  <button
+                    onClick={() => setImgIdx(i => (i - 1 + photos.length) % photos.length)}
+                    className="absolute left-3 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full glass border border-white/10 hover:bg-accent hover:text-ink hover:border-accent flex items-center justify-center transition-all"
+                  >
+                    <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+                  </button>
+                  <button
+                    onClick={() => setImgIdx(i => (i + 1) % photos.length)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full glass border border-white/10 hover:bg-accent hover:text-ink hover:border-accent flex items-center justify-center transition-all"
+                  >
+                    <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M9 6l6 6-6 6"/></svg>
+                  </button>
+                  <span className="absolute bottom-3 left-1/2 -translate-x-1/2 text-[10px] font-mono px-2.5 py-1 rounded-full glass border border-white/10 text-zinc-300">
+                    {imgIdx + 1} / {photos.length}
+                  </span>
+                </>
+              )}
+
+              <button
+                onClick={() => setSelected(null)}
+                className="absolute top-3 right-3 w-9 h-9 rounded-full glass border border-white/10 hover:bg-red-500 hover:border-red-500 hover:text-white flex items-center justify-center transition-all"
+              >
+                <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+              </button>
+            </div>
+
+            <div className="p-6 sm:p-8">
+              <div className="flex flex-wrap items-center gap-2 mb-3">
+                <span className={`text-[9px] font-mono font-semibold uppercase tracking-widest px-2.5 py-1 rounded-full border ${
+                  selected.category === 'Terrestre'
+                    ? 'bg-lime-400/10 text-lime-300 border-lime-400/20'
+                    : 'bg-sky-400/10 text-sky-300 border-sky-400/20'
+                }`}>
+                  {selected.category}
+                </span>
+                <span className="text-[9px] font-mono uppercase tracking-widest px-2.5 py-1 rounded-full bg-white/5 border border-white/10 text-zinc-400">
+                  {selected.subCategory}
+                </span>
+                {selected.country && (
+                  <span className="text-[9px] font-mono uppercase tracking-widest px-2.5 py-1 rounded-full bg-accent/10 text-accent border border-accent/20">
+                    {selected.country}
+                  </span>
+                )}
+              </div>
+
+              <h3 className="font-display text-2xl sm:text-3xl font-bold tracking-tight mb-4">{selected.name}</h3>
+
+              {selected.description && (
+                <p className="text-sm text-zinc-400 leading-relaxed mb-6 bg-white/[0.03] border border-white/5 rounded-2xl p-4">
+                  {selected.description}
+                </p>
+              )}
+
+              <a
+                href={selected.pageUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-accent hover:text-lime-300 transition-colors"
+              >
+                Lire l'article Wikipédia
+                <svg viewBox="0 0 24 24" className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M7 17 17 7M8 7h9v9"/></svg>
+              </a>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Chip({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button
+      onClick={onClick}
+      className={`shrink-0 px-3.5 py-1.5 rounded-full text-[11px] font-semibold border transition-all ${
+        active
+          ? 'bg-accent text-ink border-accent'
+          : 'bg-white/5 text-zinc-400 border-white/5 hover:text-zinc-100 hover:border-white/15'
+      }`}
+    >
+      {children}
+    </button>
+  );
+}

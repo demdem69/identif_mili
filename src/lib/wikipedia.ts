@@ -1,0 +1,280 @@
+import type { Vehicle, VehicleStats } from '../types';
+import { VEHICLE_SOURCES } from '../data/sources';
+
+const WP_API = 'https://en.wikipedia.org/w/api.php';
+const WD_API = 'https://www.wikidata.org/w/api.php';
+const COMMONS_API = 'https://commons.wikimedia.org/w/api.php';
+
+const DB_CACHE_KEY = 'mili_veh_cache_v1';
+const DB_CACHE_TTL = 24 * 3600 * 1000;
+const PHOTO_CACHE_PREFIX = 'mili_photos_';
+const PHOTO_CACHE_TTL = 7 * 24 * 3600 * 1000;
+const STATS_KEY = 'mili_stats_v1';
+
+const slugify = (title: string) =>
+  title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+
+async function apiGet(base: string, params: Record<string, string>): Promise<any> {
+  const url = `${base}?origin=*&format=json&formatversion=2&${new URLSearchParams(params).toString()}`;
+  let lastError: unknown = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const res = await fetch(url, {
+        headers: { 'Api-User-Agent': 'IdentifMili/1.0 (educational, github pages)' },
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return await res.json();
+    } catch (e) {
+      lastError = e;
+      await new Promise(r => setTimeout(r, 400 * (attempt + 1)));
+    }
+  }
+  throw lastError;
+}
+
+async function fetchCategoryTitles(category: string): Promise<string[]> {
+  const titles: string[] = [];
+  let cmcontinue = '';
+  do {
+    const params: Record<string, string> = {
+      action: 'query',
+      list: 'categorymembers',
+      cmtitle: category,
+      cmtype: 'page',
+      cmnamespace: '0',
+      cmlimit: '500',
+    };
+    if (cmcontinue) params.cmcontinue = cmcontinue;
+    const data = await apiGet(WP_API, params);
+    for (const m of data?.query?.categorymembers ?? []) {
+      if (typeof m.title === 'string') titles.push(m.title);
+    }
+    cmcontinue = data?.continue?.cmcontinue ?? '';
+  } while (cmcontinue);
+  return titles;
+}
+
+interface PageMeta {
+  title: string;
+  qid?: string;
+  thumbnail?: string;
+  extract?: string;
+}
+
+async function fetchPagesMeta(titles: string[]): Promise<Map<string, PageMeta>> {
+  const map = new Map<string, PageMeta>();
+  for (let i = 0; i < titles.length; i += 50) {
+    const data = await apiGet(WP_API, {
+      action: 'query',
+      prop: 'pageimages|pageprops|extracts',
+      exintro: '1',
+      explaintext: '1',
+      exsentences: '3',
+      pithumbsize: '800',
+      redirects: '1',
+      titles: titles.slice(i, i + 50).join('|'),
+    });
+    for (const p of data?.query?.pages ?? []) {
+      if (p.ns !== 0 || !p.title) continue;
+      map.set(p.title, {
+        title: p.title,
+        qid: p.pageprops?.wikibase_item,
+        thumbnail: p.thumbnail?.source,
+        extract: typeof p.extract === 'string' ? p.extract.trim() : undefined,
+      });
+    }
+  }
+  return map;
+}
+
+async function fetchWikidataClaims(
+  qids: string[]
+): Promise<Map<string, { commonsCategory?: string; countryQid?: string }>> {
+  const map = new Map<string, { commonsCategory?: string; countryQid?: string }>();
+  for (let i = 0; i < qids.length; i += 50) {
+    const batch = qids.slice(i, i + 50);
+    const data = await apiGet(WD_API, {
+      action: 'wbgetentities',
+      ids: batch.join('|'),
+      props: 'claims',
+    });
+    for (const qid of batch) {
+      const claims = data?.entities?.[qid]?.claims;
+      if (!claims) continue;
+      map.set(qid, {
+        commonsCategory: claims.P373?.[0]?.mainsnak?.datavalue?.value,
+        countryQid: claims.P17?.[0]?.mainsnak?.datavalue?.value?.id,
+      });
+    }
+  }
+  return map;
+}
+
+async function fetchLabels(qids: string[]): Promise<Map<string, string>> {
+  const map = new Map<string, string>();
+  for (let i = 0; i < qids.length; i += 50) {
+    const batch = qids.slice(i, i + 50);
+    const data = await apiGet(WD_API, {
+      action: 'wbgetentities',
+      ids: batch.join('|'),
+      props: 'labels',
+      languages: 'en|fr',
+    });
+    for (const qid of batch) {
+      const labels = data?.entities?.[qid]?.labels;
+      if (labels) map.set(qid, labels.fr?.value || labels.en?.value || qid);
+    }
+  }
+  return map;
+}
+
+async function fetchCommonsPhotos(commonsCategory: string): Promise<string[]> {
+  const cat = commonsCategory.startsWith('Category:')
+    ? commonsCategory
+    : `Category:${commonsCategory}`;
+  const urls: string[] = [];
+  let cmcontinue = '';
+  do {
+    const params: Record<string, string> = {
+      action: 'query',
+      list: 'categorymembers',
+      cmtitle: cat,
+      cmtype: 'file',
+      cmlimit: '200',
+      prop: 'imageinfo',
+      iiprop: 'url',
+      iiurlwidth: '1200',
+    };
+    if (cmcontinue) params.cmcontinue = cmcontinue;
+    try {
+      const data = await apiGet(COMMONS_API, params);
+      for (const m of data?.query?.categorymembers ?? []) {
+        const info = m.imageinfo?.[0];
+        const url = info?.thumburl || info?.url;
+        if (url && /\.(jpe?g|png|webp|gif)$/i.test(url)) urls.push(url);
+      }
+      cmcontinue = data?.continue?.cmcontinue ?? '';
+    } catch {
+      break;
+    }
+  } while (cmcontinue);
+  return urls;
+}
+
+/**
+ * Construit la base de véhicules en interrogeant Wikipédia en direct.
+ * Cache localStorage 24h uniquement pour alléger les rechargements.
+ */
+export async function buildVehicleDB(
+  onProgress?: (done: number, total: number, label: string) => void
+): Promise<Vehicle[]> {
+  try {
+    const cached = localStorage.getItem(DB_CACHE_KEY);
+    if (cached) {
+      const parsed = JSON.parse(cached);
+      if (parsed?.ts && Date.now() - parsed.ts < DB_CACHE_TTL && Array.isArray(parsed.vehicles)) {
+        return parsed.vehicles as Vehicle[];
+      }
+    }
+  } catch { /* cache illisible */ }
+
+  const allTitles = new Map<string, (typeof VEHICLE_SOURCES)[number]>();
+  let done = 0;
+  for (let i = 0; i < VEHICLE_SOURCES.length; i += 4) {
+    await Promise.all(VEHICLE_SOURCES.slice(i, i + 4).map(async src => {
+      try {
+        const titles = await fetchCategoryTitles(src.category);
+        for (const t of titles) if (!allTitles.has(t)) allTitles.set(t, src);
+      } catch (e) {
+        console.warn('Catégorie ignorée:', src.category, e);
+      } finally {
+        done++;
+        onProgress?.(done, VEHICLE_SOURCES.length, src.sub);
+      }
+    }));
+  }
+
+  const meta = await fetchPagesMeta(Array.from(allTitles.keys()));
+
+  const qids = Array.from(meta.values()).map(m => m.qid).filter((q): q is string => !!q);
+  const claims = await fetchWikidataClaims(qids);
+  const countryQids = Array.from(new Set(
+    Array.from(claims.values()).map(c => c.countryQid).filter((q): q is string => !!q)
+  ));
+  const countryLabels = await fetchLabels(countryQids);
+
+  const vehicles: Vehicle[] = [];
+  for (const [title, src] of allTitles.entries()) {
+    const m = meta.get(title);
+    if (!m) continue;
+    const claim = m.qid ? claims.get(m.qid) : undefined;
+    vehicles.push({
+      id: slugify(title),
+      name: m.title.replace(/\s*\(.*?\)\s*/g, ' ').replace(/\s+/g, ' ').trim(),
+      category: src.group,
+      subCategory: src.sub,
+      country: claim?.countryQid ? countryLabels.get(claim.countryQid) || '' : '',
+      description: m.extract || '',
+      thumbnail: m.thumbnail || '',
+      commonsCategory: claim?.commonsCategory,
+      pageUrl: `https://en.wikipedia.org/wiki/${encodeURIComponent(title.replace(/ /g, '_'))}`,
+    });
+  }
+
+  vehicles.sort((a, b) => a.name.localeCompare(b.name, 'en'));
+
+  try {
+    localStorage.setItem(DB_CACHE_KEY, JSON.stringify({ ts: Date.now(), vehicles }));
+  } catch { /* quota: la base reste en mémoire */ }
+
+  return vehicles;
+}
+
+/**
+ * Galerie photos d'un véhicule : catégorie Wikimedia Commons si connue,
+ * sinon la vignette Wikipédia. Cache 7 jours.
+ */
+export async function fetchVehiclePhotos(vehicle: Vehicle): Promise<string[]> {
+  try {
+    const cached = localStorage.getItem(PHOTO_CACHE_PREFIX + vehicle.id);
+    if (cached) {
+      const parsed = JSON.parse(cached);
+      if (parsed?.ts && Date.now() - parsed.ts < PHOTO_CACHE_TTL && Array.isArray(parsed.urls) && parsed.urls.length > 0) {
+        return parsed.urls;
+      }
+    }
+  } catch { /* ignore */ }
+
+  let urls: string[] = [];
+  if (vehicle.commonsCategory) urls = await fetchCommonsPhotos(vehicle.commonsCategory);
+  if (urls.length === 0 && vehicle.thumbnail) urls = [vehicle.thumbnail];
+
+  try {
+    localStorage.setItem(PHOTO_CACHE_PREFIX + vehicle.id, JSON.stringify({ ts: Date.now(), urls }));
+  } catch { /* ignore */ }
+
+  return urls;
+}
+
+/* ---- Statistiques de révision (localStorage) ---- */
+
+export function getAllStats(): Record<string, VehicleStats> {
+  try {
+    const raw = localStorage.getItem(STATS_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+export function recordResult(vehicleId: string, correct: boolean): void {
+  const stats = getAllStats();
+  const prev = stats[vehicleId] || { reviews: 0, correct: 0 };
+  stats[vehicleId] = {
+    reviews: prev.reviews + 1,
+    correct: prev.correct + (correct ? 1 : 0),
+  };
+  try {
+    localStorage.setItem(STATS_KEY, JSON.stringify(stats));
+  } catch { /* ignore */ }
+}

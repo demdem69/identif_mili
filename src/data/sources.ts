@@ -1,0 +1,26 @@
+import type { VehicleSource } from '../types';
+
+/**
+ * Decks alimentés en direct par les catégories de l'English Wikipedia
+ * (couverture mondiale). Aucune base de données locale.
+ */
+export const VEHICLE_SOURCES: VehicleSource[] = [
+  { group: 'Terrestre', sub: 'Chars de combat', category: 'Category:Main battle tanks' },
+  { group: 'Terrestre', sub: 'Chars moyens', category: 'Category:Medium tanks' },
+  { group: 'Terrestre', sub: 'Chars légers', category: 'Category:Light tanks' },
+  { group: 'Terrestre', sub: 'VCI', category: 'Category:Infantry fighting vehicles' },
+  { group: 'Terrestre', sub: 'Transport de troupes blindé', category: 'Category:Armoured personnel carriers' },
+  { group: 'Terrestre', sub: 'Blindés à roues', category: 'Category:Armoured cars' },
+  { group: 'Terrestre', sub: 'Artillerie automotrice', category: 'Category:Self-propelled artillery' },
+  { group: 'Terrestre', sub: 'Lance-roquettes', category: 'Category:Multiple rocket launchers' },
+  { group: 'Terrestre', sub: 'Véhicules du génie', category: 'Category:Military engineering vehicles' },
+  { group: 'Terrestre', sub: 'Camions militaires', category: 'Category:Military trucks' },
+  { group: 'Aérien', sub: 'Avions de chasse', category: 'Category:Fighter aircraft' },
+  { group: 'Aérien', sub: 'Avions d’attaque', category: 'Category:Attack aircraft' },
+  { group: 'Aérien', sub: 'Bombardiers', category: 'Category:Bombers' },
+  { group: 'Aérien', sub: 'Transport militaire', category: 'Category:Military transport aircraft' },
+  { group: 'Aérien', sub: 'Reconnaissance', category: 'Category:Reconnaissance aircraft' },
+  { group: 'Aérien', sub: 'Ravitailleurs', category: 'Category:Tanker aircraft' },
+  { group: 'Aérien', sub: 'Hélicoptères militaires', category: 'Category:Military helicopters' },
+  { group: 'Aérien', sub: 'Drones', category: 'Category:Unmanned aerial vehicles' },
+];
