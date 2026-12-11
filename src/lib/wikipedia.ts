@@ -5,7 +5,7 @@ const WP_API = 'https://en.wikipedia.org/w/api.php';
 const WD_API = 'https://www.wikidata.org/w/api.php';
 const COMMONS_API = 'https://commons.wikimedia.org/w/api.php';
 
-const DB_CACHE_KEY = 'mili_veh_cache_v1';
+const DB_CACHE_KEY = 'mili_veh_cache_v2';
 const DB_CACHE_TTL = 24 * 3600 * 1000;
 const PHOTO_CACHE_PREFIX = 'mili_photos_';
 const PHOTO_CACHE_TTL = 7 * 24 * 3600 * 1000;
@@ -59,6 +59,7 @@ interface PageMeta {
   qid?: string;
   thumbnail?: string;
   extract?: string;
+  images?: string[];
 }
 
 async function fetchPagesMeta(titles: string[]): Promise<Map<string, PageMeta>> {
@@ -66,11 +67,12 @@ async function fetchPagesMeta(titles: string[]): Promise<Map<string, PageMeta>> 
   for (let i = 0; i < titles.length; i += 50) {
     const data = await apiGet(WP_API, {
       action: 'query',
-      prop: 'pageimages|pageprops|extracts',
+      prop: 'pageimages|pageprops|extracts|images',
       exintro: '1',
       explaintext: '1',
       exsentences: '3',
       pithumbsize: '800',
+      imlimit: '500',
       redirects: '1',
       titles: titles.slice(i, i + 50).join('|'),
     });
@@ -81,7 +83,30 @@ async function fetchPagesMeta(titles: string[]): Promise<Map<string, PageMeta>> 
         qid: p.pageprops?.wikibase_item,
         thumbnail: p.thumbnail?.source,
         extract: typeof p.extract === 'string' ? p.extract.trim() : undefined,
+        images: Array.isArray(p.images) ? p.images.map((im: any) => im.title).filter(Boolean) : [],
       });
+    }
+  }
+  return map;
+}
+
+const isImageUrl = (url: string) => /\.(jpe?g|png|webp|gif)$/i.test(url);
+
+/** Résout les URLs (vignettes 800px) d'une liste de fichiers (File:...) */
+async function fetchImageUrls(fileTitles: string[]): Promise<Map<string, string>> {
+  const map = new Map<string, string>();
+  for (let i = 0; i < fileTitles.length; i += 50) {
+    const data = await apiGet(WP_API, {
+      action: 'query',
+      prop: 'imageinfo',
+      iiprop: 'url',
+      iiurlwidth: '800',
+      titles: fileTitles.slice(i, i + 50).join('|'),
+    });
+    for (const p of data?.query?.pages ?? []) {
+      const info = p.imageinfo?.[0];
+      const url = info?.thumburl || info?.url;
+      if (p.title && url && isImageUrl(url)) map.set(p.title, url);
     }
   }
   return map;
@@ -196,6 +221,12 @@ export async function buildVehicleDB(
 
   const meta = await fetchPagesMeta(Array.from(allTitles.keys()));
 
+  // Résolution des URLs de TOUTES les images des articles (plusieurs photos par véhicule)
+  const allImageTitles = Array.from(new Set(
+    Array.from(meta.values()).flatMap(m => m.images ?? [])
+  ));
+  const imageUrlMap = await fetchImageUrls(allImageTitles);
+
   const qids = Array.from(meta.values()).map(m => m.qid).filter((q): q is string => !!q);
   const claims = await fetchWikidataClaims(qids);
   const countryQids = Array.from(new Set(
@@ -208,6 +239,10 @@ export async function buildVehicleDB(
     const m = meta.get(title);
     if (!m) continue;
     const claim = m.qid ? claims.get(m.qid) : undefined;
+    const articleImages = (m.images ?? [])
+      .map(t => imageUrlMap.get(t))
+      .filter((u): u is string => !!u);
+    const imageUrls = Array.from(new Set([m.thumbnail, ...articleImages].filter((u): u is string => !!u)));
     vehicles.push({
       id: slugify(title),
       name: m.title.replace(/\s*\(.*?\)\s*/g, ' ').replace(/\s+/g, ' ').trim(),
@@ -216,6 +251,7 @@ export async function buildVehicleDB(
       country: claim?.countryQid ? countryLabels.get(claim.countryQid) || '' : '',
       description: m.extract || '',
       thumbnail: m.thumbnail || '',
+      imageUrls,
       commonsCategory: claim?.commonsCategory,
       pageUrl: `https://en.wikipedia.org/wiki/${encodeURIComponent(title.replace(/ /g, '_'))}`,
     });
@@ -247,6 +283,8 @@ export async function fetchVehiclePhotos(vehicle: Vehicle): Promise<string[]> {
 
   let urls: string[] = [];
   if (vehicle.commonsCategory) urls = await fetchCommonsPhotos(vehicle.commonsCategory);
+  // Fusion galerie Commons + images de l'article Wikipédia (plusieurs photos garanties)
+  urls = Array.from(new Set([...urls, ...(vehicle.imageUrls || [])])).slice(0, 40);
   if (urls.length === 0 && vehicle.thumbnail) urls = [vehicle.thumbnail];
 
   try {

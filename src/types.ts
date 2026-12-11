@@ -8,6 +8,8 @@ export interface Vehicle {
   country: string;
   description: string;
   thumbnail: string;
+  /** Plusieurs images par véhicule (vignette article + images de l'article) */
+  imageUrls: string[];
   commonsCategory?: string;
   pageUrl: string;
 }
