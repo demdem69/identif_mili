@@ -5,7 +5,7 @@ const WP_API = 'https://en.wikipedia.org/w/api.php';
 const WD_API = 'https://www.wikidata.org/w/api.php';
 const COMMONS_API = 'https://commons.wikimedia.org/w/api.php';
 
-const DB_CACHE_KEY = 'mili_veh_cache_v2';
+const DB_CACHE_KEY = 'mili_veh_cache_v3';
 const DB_CACHE_TTL = 24 * 3600 * 1000;
 const PHOTO_CACHE_PREFIX = 'mili_photos_';
 const PHOTO_CACHE_TTL = 7 * 24 * 3600 * 1000;
@@ -257,13 +257,15 @@ export async function buildVehicleDB(
     });
   }
 
-  vehicles.sort((a, b) => a.name.localeCompare(b.name, 'en'));
+  // On ne garde que les véhicules possédant au moins une image
+  const withImages = vehicles.filter(v => v.imageUrls.length > 0);
+  withImages.sort((a, b) => a.name.localeCompare(b.name, 'en'));
 
   try {
-    localStorage.setItem(DB_CACHE_KEY, JSON.stringify({ ts: Date.now(), vehicles }));
+    localStorage.setItem(DB_CACHE_KEY, JSON.stringify({ ts: Date.now(), vehicles: withImages }));
   } catch { /* quota: la base reste en mémoire */ }
 
-  return vehicles;
+  return withImages;
 }
 
 /**
