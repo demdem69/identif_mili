@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { Group, Vehicle } from '../types';
 import { fetchVehiclePhotos } from '../lib/wikipedia';
 
@@ -165,7 +166,7 @@ export default function Explorer({ vehicles }: ExplorerProps) {
         </div>
       )}
 
-      {selected && (
+      {selected && createPortal(
         <div
           className="fixed inset-0 z-[100] bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-6 animate-pop"
           onClick={() => setSelected(null)}
@@ -249,7 +250,8 @@ export default function Explorer({ vehicles }: ExplorerProps) {
               </a>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );
