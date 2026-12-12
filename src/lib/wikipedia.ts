@@ -5,7 +5,7 @@ const WP_API = 'https://en.wikipedia.org/w/api.php';
 const WD_API = 'https://www.wikidata.org/w/api.php';
 const COMMONS_API = 'https://commons.wikimedia.org/w/api.php';
 
-const DB_CACHE_KEY = 'mili_veh_cache_v5';
+const DB_CACHE_KEY = 'mili_veh_cache_v6';
 const DB_CACHE_TTL = 24 * 3600 * 1000;
 const PHOTO_CACHE_PREFIX = 'mili_photos_';
 const PHOTO_CACHE_TTL = 7 * 24 * 3600 * 1000;
@@ -51,6 +51,43 @@ async function fetchCategoryTitles(category: string): Promise<string[]> {
     }
     cmcontinue = data?.continue?.cmcontinue ?? '';
   } while (cmcontinue);
+  return titles;
+}
+
+/**
+ * Arbre de catégorie : articles directs + articles des sous-catégories
+ * (les véhicules sont rangés par pays, ex. « …of France »).
+ */
+async function fetchCategoryTree(category: string, depth = 1): Promise<string[]> {
+  const titles = await fetchCategoryTitles(category);
+  if (depth <= 0) return titles;
+
+  const subcats: string[] = [];
+  let cmcontinue = '';
+  do {
+    const params: Record<string, string> = {
+      action: 'query',
+      list: 'categorymembers',
+      cmtitle: category,
+      cmtype: 'subcat',
+      cmlimit: '500',
+    };
+    if (cmcontinue) params.cmcontinue = cmcontinue;
+    const data = await apiGet(WP_API, params);
+    for (const m of data?.query?.categorymembers ?? []) {
+      if (typeof m.title === 'string') subcats.push(m.title);
+    }
+    cmcontinue = data?.continue?.cmcontinue ?? '';
+  } while (cmcontinue);
+
+  const MAX_SUBCATS = 30;
+  for (let i = 0; i < subcats.length && i < MAX_SUBCATS; i += 4) {
+    await Promise.all(subcats.slice(i, i + 4).slice(0, MAX_SUBCATS).map(async sc => {
+      try {
+        titles.push(...await fetchCategoryTree(sc, depth - 1));
+      } catch { /* sous-catégorie ignorée */ }
+    }));
+  }
   return titles;
 }
 
@@ -208,7 +245,7 @@ export async function buildVehicleDB(
   for (let i = 0; i < VEHICLE_SOURCES.length; i += 4) {
     await Promise.all(VEHICLE_SOURCES.slice(i, i + 4).map(async src => {
       try {
-        const titles = await fetchCategoryTitles(src.category);
+        const titles = await fetchCategoryTree(src.category, 1);
         for (const t of titles) if (!allTitles.has(t)) allTitles.set(t, src);
       } catch (e) {
         console.warn('Catégorie ignorée:', src.category, e);
