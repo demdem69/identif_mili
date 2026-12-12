@@ -28,6 +28,7 @@ export default function Explorer({
   const [search, setSearch] = useState('');
   const [group, setGroup] = useState<Group | 'Tous'>('Tous');
   const [sub, setSub] = useState('Tous');
+  const [country, setCountry] = useState('Tous');
   const [selected, setSelected] = useState<Vehicle | null>(null);
   const [photos, setPhotos] = useState<string[]>([]);
   const [photosLoading, setPhotosLoading] = useState(false);
@@ -59,6 +60,15 @@ export default function Explorer({
   const activeLoading = activeSource ? loadingKeys.has(keyOf(activeSource)) : false;
   const activeLoaded = activeSource ? loadedKeys.has(keyOf(activeSource)) : true;
 
+  // Sous-catégories « pays » : tous les véhicules d'une catégorie sont dans le
+  // même menu, et les pays apparaissent comme sous-niveaux.
+  const countries = useMemo(() => {
+    let pool = vehicles;
+    if (group !== 'Tous') pool = pool.filter(v => v.category === group);
+    if (sub !== 'Tous') pool = pool.filter(v => v.subCategory === sub);
+    return Array.from(new Set(pool.map(v => v.country).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'fr'));
+  }, [vehicles, group, sub]);
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return vehicles.filter(v => {
@@ -68,9 +78,10 @@ export default function Explorer({
         v.subCategory.toLowerCase().includes(q);
       const okGroup = group === 'Tous' || v.category === group;
       const okSub = sub === 'Tous' || v.subCategory === sub;
-      return okSearch && okGroup && okSub;
+      const okCountry = country === 'Tous' || v.country === country;
+      return okSearch && okGroup && okSub && okCountry;
     });
-  }, [vehicles, search, group, sub]);
+  }, [vehicles, search, group, sub, country]);
 
   const unloadedCount = sources.filter(s => !loadedKeys.has(keyOf(s))).length;
 
@@ -143,7 +154,7 @@ export default function Explorer({
             {groupOptions.map(g => (
               <button
                 key={g}
-                onClick={() => { setGroup(g); setSub('Tous'); }}
+                onClick={() => { setGroup(g); setSub('Tous'); setCountry('Tous'); }}
                 className={`px-4 py-1.5 rounded-full text-[11px] font-bold uppercase tracking-wider transition-all ${
                   group === g ? 'bg-accent text-ink' : 'text-zinc-400 hover:text-zinc-100'
                 }`}
@@ -155,7 +166,7 @@ export default function Explorer({
 
           {subs.length > 0 && (
             <div className="flex gap-2 overflow-x-auto pb-1 flex-1 [scrollbar-width:thin]">
-              <Chip active={sub === 'Tous'} onClick={() => setSub('Tous')}>
+              <Chip active={sub === 'Tous'} onClick={() => { setSub('Tous'); setCountry('Tous'); }}>
                 Tous{loadedCountForGroup(vehicles, group)}
               </Chip>
               {sources.filter(s => s.group === group).map(s => {
@@ -163,7 +174,7 @@ export default function Explorer({
                 const loading = loadingKeys.has(keyOf(s));
                 const count = vehicles.filter(v => v.category === s.group && v.subCategory === s.sub).length;
                 return (
-                  <Chip key={keyOf(s)} active={sub === s.sub} onClick={() => setSub(s.sub)}>
+                  <Chip key={keyOf(s)} active={sub === s.sub} onClick={() => { setSub(s.sub); setCountry('Tous'); }}>
                     {s.sub}
                     <span className={`ml-1.5 text-[9px] ${loaded ? 'text-accent' : 'text-zinc-600'}`}>
                       {loading ? '…' : loaded ? count : '○'}
@@ -171,6 +182,23 @@ export default function Explorer({
                   </Chip>
                 );
               })}
+            </div>
+          )}
+
+          {group !== 'Tous' && countries.length > 0 && (
+            <div className="flex gap-2 overflow-x-auto pb-1 [scrollbar-width:thin]">
+              <Chip active={country === 'Tous'} onClick={() => setCountry('Tous')}>
+                Tous les pays ({filtered.length})
+              </Chip>
+              {countries.map(c => (
+                <Chip key={c} active={country === c} onClick={() => setCountry(c)}>
+                  {c} ({vehicles.filter(v =>
+                    (group === 'Tous' || v.category === group) &&
+                    (sub === 'Tous' || v.subCategory === sub) &&
+                    v.country === c
+                  ).length})
+                </Chip>
+              ))}
             </div>
           )}
         </div>

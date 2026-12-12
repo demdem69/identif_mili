@@ -334,41 +334,55 @@ export default function Revision({ vehicles, sources, loadedKeys, loadingKeys, o
       </div>
 
       {tab === 'decks' ? (
-        <div className="space-y-8">
+        <div className="space-y-10">
           <section>
-            <h3 className="text-[10px] font-mono uppercase tracking-[0.3em] text-zinc-500 mb-3">Milieu</h3>
-            <div className="flex gap-2 flex-wrap">
-              {groups.map(g => (
-                <button
-                  key={g}
-                  onClick={() => {
-                    setSelGroups(prev => {
-                      const next = prev.includes(g) ? prev.filter(x => x !== g) : [...prev, g];
-                      setSelSubs(sp => sp.filter(k => next.includes(k.split('::')[0])));
-                      return next;
-                    });
-                  }}
-                  className={`px-5 py-2.5 rounded-2xl border text-xs font-bold uppercase tracking-wider transition-all ${
-                    selGroups.includes(g)
-                      ? 'bg-accent text-ink border-accent shadow-[0_0_18px_rgba(163,230,53,0.3)]'
-                      : 'bg-white/5 text-zinc-400 border-white/5 hover:border-white/15 hover:text-zinc-100'
-                  }`}
-                >
-                  {g}
-                </button>
-              ))}
+            <h3 className="text-[10px] font-mono uppercase tracking-[0.3em] text-zinc-500 mb-4">Milieu</h3>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              {groups.map(g => {
+                const active = selGroups.includes(g);
+                const nDecks = sources.filter(s => s.group === g).length;
+                const nLoaded = vehicles.filter(v => v.category === g).length;
+                return (
+                  <button
+                    key={g}
+                    onClick={() => {
+                      setSelGroups(prev => {
+                        const next = prev.includes(g) ? prev.filter(x => x !== g) : [...prev, g];
+                        setSelSubs(sp => sp.filter(k => next.includes(k.split('::')[0])));
+                        return next;
+                      });
+                    }}
+                    className={`group relative text-left rounded-3xl border p-6 transition-all duration-300 active:scale-[0.98] ${
+                      active
+                        ? 'bg-accent/10 border-accent shadow-[0_0_32px_rgba(163,230,53,0.15)]'
+                        : 'bg-zinc-900/60 border-white/5 hover:border-white/15 hover:-translate-y-1'
+                    }`}
+                  >
+                    <div className={`font-display text-2xl font-bold tracking-tight mb-1 ${active ? 'text-accent' : 'text-zinc-100'}`}>
+                      {g}
+                    </div>
+                    <div className="text-[10px] font-mono uppercase tracking-widest text-zinc-500">
+                      {nDecks} decks{nLoaded > 0 ? ` · ${nLoaded} chargés` : ''}
+                    </div>
+                    {active && (
+                      <span className="absolute top-4 right-4 w-6 h-6 rounded-full bg-accent text-ink flex items-center justify-center">
+                        <svg viewBox="0 0 24 24" className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
             </div>
           </section>
 
           <section>
-            <h3 className="text-[10px] font-mono uppercase tracking-[0.3em] text-zinc-500 mb-3">Decks</h3>
+            <h3 className="text-[10px] font-mono uppercase tracking-[0.3em] text-zinc-500 mb-4">Decks disponibles</h3>
             {selGroups.length === 0 ? (
-              <p className="text-xs text-zinc-600 bg-white/[0.03] border border-white/5 rounded-2xl px-4 py-3">Sélectionnez d'abord un milieu.</p>
+              <p className="text-xs text-zinc-600 bg-white/[0.03] border border-white/5 rounded-2xl px-4 py-3">Sélectionnez d'abord un milieu ci-dessus.</p>
             ) : (
-              <div className="flex gap-2 flex-wrap">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 {availableSubs.map(key => {
                   const [g, s] = key.split('::');
-                  const src = sources.find(x => x.group === g && x.sub === s);
                   const loaded = loadedKeys.has(key);
                   const loading = loadingKeys.has(key);
                   const count = vehicles.filter(v => v.category === g && v.subCategory === s).length;
@@ -377,16 +391,19 @@ export default function Revision({ vehicles, sources, loadedKeys, loadingKeys, o
                     <button
                       key={key}
                       onClick={() => toggle(selSubs, setSelSubs, key)}
-                      className={`px-4 py-2 rounded-full border text-[11px] font-semibold transition-all flex items-center gap-1.5 ${
+                      className={`relative text-left rounded-3xl border p-5 transition-all duration-300 active:scale-[0.98] ${
                         active
-                          ? 'bg-accent text-ink border-accent'
-                          : 'bg-white/5 text-zinc-400 border-white/5 hover:border-white/15 hover:text-zinc-100'
+                          ? 'bg-accent text-ink border-accent shadow-[0_0_28px_rgba(163,230,53,0.25)]'
+                          : 'bg-zinc-900/60 border-white/5 hover:border-accent/40 hover:-translate-y-0.5'
                       }`}
                     >
-                      <span className={`w-1.5 h-1.5 rounded-full ${loaded ? 'bg-accent' : loading ? 'bg-yellow-400 animate-pulse' : 'bg-zinc-600'}`} />
-                      {s}
-                      {loaded && <span className="text-[9px] opacity-70">{count}</span>}
-                      {src && !loaded && !loading && <span className="text-[9px] opacity-50">○</span>}
+                      <div className="flex items-center gap-2.5 mb-1">
+                        <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${loaded ? (active ? 'bg-ink' : 'bg-accent') : loading ? 'bg-yellow-400 animate-pulse' : 'bg-zinc-600'}`} />
+                        <span className={`font-display text-lg font-bold tracking-tight ${active ? 'text-ink' : 'text-zinc-100'}`}>{s}</span>
+                      </div>
+                      <div className={`text-[9px] font-mono uppercase tracking-widest ${active ? 'text-ink/60' : 'text-zinc-500'}`}>
+                        {loaded ? `${count} véhicules chargés` : loading ? 'chargement…' : 'chargé à l\'ouverture'}
+                      </div>
                     </button>
                   );
                 })}

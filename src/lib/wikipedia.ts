@@ -5,7 +5,7 @@ const WP_API = 'https://en.wikipedia.org/w/api.php';
 const WD_API = 'https://www.wikidata.org/w/api.php';
 const COMMONS_API = 'https://commons.wikimedia.org/w/api.php';
 
-const SRC_CACHE_PREFIX = 'mili_src_v1_';
+const SRC_CACHE_PREFIX = 'mili_src_v2_';
 const SRC_CACHE_TTL = 24 * 3600 * 1000;
 const PHOTO_CACHE_PREFIX = 'mili_photos_';
 const PHOTO_CACHE_TTL = 7 * 24 * 3600 * 1000;
@@ -16,6 +16,25 @@ const MAX_SUBCATS_PER_CATEGORY = 20;
 
 const slugify = (title: string) =>
   title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+
+/**
+ * Détecte les articles qui ne sont PAS un matériel particulier :
+ * listes (« List of… »), pages de désambiguïsation, ou l'article générique
+ * du concept de la catégorie (ex. « Main battle tank » dans « Main battle tanks »).
+ */
+function isGenericArticle(title: string, category: string, extract?: string): boolean {
+  const t = title.toLowerCase().trim();
+  if (/^(list of|liste des|category:|catégorie:|template:|fichier:|file:)/.test(t)) return true;
+  if (extract) {
+    const head = extract.slice(0, 220).toLowerCase();
+    if (/may refer to|disambiguation page|est une page d'homonymie/.test(head)) return true;
+    if (/^(a|an|the)\s+[a-zà-ÿ\s-]+\s+(is|are)\s+(a\s+)?(type|class|category|genre)\s+of/.test(head)) return true;
+  }
+  const concept = category.replace(/^Category:/i, '').toLowerCase().replace(/s$/, '').trim();
+  const norm = t.replace(/s$/, '').trim();
+  if (concept && (norm === concept || concept === norm)) return true;
+  return false;
+}
 
 async function apiGet(base: string, params: Record<string, string>): Promise<any> {
   const url = `${base}?origin=*&format=json&formatversion=2&${new URLSearchParams(params).toString()}`;
@@ -257,6 +276,7 @@ export async function loadSourceVehicles(src: (typeof VEHICLE_SOURCES)[number]):
 
   const vehicles: Vehicle[] = [];
   for (const [title, m] of meta.entries()) {
+    if (isGenericArticle(title, src.category, m.extract)) continue;
     const claim = m.qid ? claims.get(m.qid) : undefined;
     const articleImages = (m.images ?? [])
       .map(t => imageUrlMap.get(t))
