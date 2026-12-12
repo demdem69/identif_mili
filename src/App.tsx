@@ -12,14 +12,19 @@ export default function App() {
   const [loading, setLoading] = useState(false);
   const [progress, setProgress] = useState({ done: 0, total: 0, label: '' });
 
+  // Chargement paresseux et PROGRESSIF de la base (Wikipédia) à la première navigation
   useEffect(() => {
-    if ((view !== 'explorer' && view !== 'revision') || vehicles.length > 0 || loading) return;
+    if (view !== 'explorer' && view !== 'revision') return;
+    if (loading) return;
     setLoading(true);
-    buildVehicleDB((done, total, label) => setProgress({ done, total, label }))
-      .then(setVehicles)
+    buildVehicleDB(
+      (done, total, label) => setProgress({ done, total, label }),
+      (batch) => setVehicles(batch) // la vue se remplit au fur et à mesure
+    )
       .catch(err => console.error('Erreur chargement Wikipédia:', err))
       .finally(() => setLoading(false));
-  }, [view, vehicles.length, loading]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view]);
 
   const accuracy = useMemo(() => {
     const stats = getAllStats();
@@ -49,7 +54,7 @@ export default function App() {
           />
         )}
 
-        {(view === 'explorer' || view === 'revision') && (loading || vehicles.length === 0) && (
+        {(view === 'explorer' || view === 'revision') && vehicles.length === 0 && (
           <div className="max-w-md mx-auto px-4 pt-32 text-center animate-fade-up">
             <span className="w-12 h-12 mx-auto mb-8 block rounded-full border-2 border-white/10 border-t-accent animate-spin" />
             <h2 className="font-display text-2xl font-bold tracking-tight mb-2">Connexion à Wikipédia</h2>
