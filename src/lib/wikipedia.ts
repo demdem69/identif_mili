@@ -354,8 +354,8 @@ export async function fetchVehiclePhotos(vehicle: Vehicle): Promise<string[]> {
 
   let urls: string[] = [];
   if (vehicle.commonsCategory) urls = await fetchCommonsPhotos(vehicle.commonsCategory);
-  // Fusion galerie Commons + images de l'article Wikipédia (plusieurs photos garanties)
-  urls = Array.from(new Set([...urls, ...(vehicle.imageUrls || [])])).slice(0, 40);
+  // Fusion galerie Commons (complète) + images de l'article Wikipédia
+  urls = Array.from(new Set([...urls, ...(vehicle.imageUrls || [])])).slice(0, 200);
   if (urls.length === 0 && vehicle.thumbnail) urls = [vehicle.thumbnail];
 
   try {
