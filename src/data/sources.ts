@@ -28,4 +28,10 @@ export const VEHICLE_SOURCES: VehicleSource[] = [
   { group: 'Aérien', sub: 'Ravitailleurs', category: 'Category:Tanker aircraft' },
   { group: 'Aérien', sub: 'Hélicoptères militaires', category: 'Category:Military helicopters' },
   { group: 'Aérien', sub: 'Drones', category: 'Category:Unmanned aerial vehicles' },
+  // Conflit ukrainien : matériels des deux belligérants rencontrés sur le terrain
+  { group: 'Ukraine', sub: 'Blindés ukrainiens', category: 'Category:Armoured fighting vehicles of Ukraine' },
+  { group: 'Ukraine', sub: 'Blindés russes', category: 'Category:Armoured fighting vehicles of Russia' },
+  { group: 'Ukraine', sub: 'Aéronefs ukrainiens', category: 'Category:Military aircraft of Ukraine' },
+  { group: 'Ukraine', sub: 'Aéronefs russes', category: 'Category:Military aircraft of Russia' },
+  { group: 'Ukraine', sub: 'Drones du conflit', category: 'Category:Unmanned aerial vehicles of Russia' },
 ];

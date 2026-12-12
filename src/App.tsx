@@ -42,7 +42,7 @@ export default function App() {
         {view === 'home' && (
           <Home
             totalVehicles={vehicles.length}
-            deckCount={deckCount || 25}
+            deckCount={deckCount || 30}
             accuracy={accuracy}
             loading={loading}
             onNavigate={setView}

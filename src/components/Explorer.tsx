@@ -7,11 +7,21 @@ interface ExplorerProps {
   vehicles: Vehicle[];
 }
 
-const GROUPS: (Group | 'Tous')[] = ['Tous', 'Terrestre', 'Aérien'];
+const groupChipClass = (g: string) =>
+  g === 'Terrestre'
+    ? 'bg-lime-400/15 text-lime-300 border-lime-400/20'
+    : g === 'Aérien'
+      ? 'bg-sky-400/15 text-sky-300 border-sky-400/20'
+      : 'bg-yellow-400/15 text-yellow-300 border-yellow-400/20';
 
 export default function Explorer({ vehicles }: ExplorerProps) {
   const [search, setSearch] = useState('');
   const [group, setGroup] = useState<Group | 'Tous'>('Tous');
+
+  const groupOptions = useMemo(
+    () => ['Tous', ...Array.from(new Set(vehicles.map(v => v.category)))] as (Group | 'Tous')[],
+    [vehicles]
+  );
   const [sub, setSub] = useState('Tous');
   const [selected, setSelected] = useState<Vehicle | null>(null);
   const [photos, setPhotos] = useState<string[]>([]);
@@ -90,7 +100,7 @@ export default function Explorer({ vehicles }: ExplorerProps) {
 
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex bg-white/5 border border-white/5 rounded-full p-1">
-            {GROUPS.map(g => (
+            {groupOptions.map(g => (
               <button
                 key={g}
                 onClick={() => { setGroup(g); setSub('Tous'); }}
@@ -138,11 +148,7 @@ export default function Explorer({ vehicles }: ExplorerProps) {
                   </div>
                 )}
                 <div className="absolute inset-0 bg-gradient-to-t from-zinc-950/90 via-transparent to-transparent" />
-                <span className={`absolute top-2.5 left-2.5 text-[8px] font-mono font-semibold uppercase tracking-widest px-2 py-1 rounded-full backdrop-blur-md border ${
-                  v.category === 'Terrestre'
-                    ? 'bg-lime-400/15 text-lime-300 border-lime-400/20'
-                    : 'bg-sky-400/15 text-sky-300 border-sky-400/20'
-                }`}>
+                <span className={`absolute top-2.5 left-2.5 text-[8px] font-mono font-semibold uppercase tracking-widest px-2 py-1 rounded-full backdrop-blur-md border ${groupChipClass(v.category)}`}>
                   {v.category}
                 </span>
                 {v.imageUrls.length > 1 && (
@@ -214,11 +220,7 @@ export default function Explorer({ vehicles }: ExplorerProps) {
 
             <div className="p-6 sm:p-8">
               <div className="flex flex-wrap items-center gap-2 mb-3">
-                <span className={`text-[9px] font-mono font-semibold uppercase tracking-widest px-2.5 py-1 rounded-full border ${
-                  selected.category === 'Terrestre'
-                    ? 'bg-lime-400/10 text-lime-300 border-lime-400/20'
-                    : 'bg-sky-400/10 text-sky-300 border-sky-400/20'
-                }`}>
+                <span className={`text-[9px] font-mono font-semibold uppercase tracking-widest px-2.5 py-1 rounded-full border ${groupChipClass(selected.category)}`}>
                   {selected.category}
                 </span>
                 <span className="text-[9px] font-mono uppercase tracking-widest px-2.5 py-1 rounded-full bg-white/5 border border-white/10 text-zinc-400">

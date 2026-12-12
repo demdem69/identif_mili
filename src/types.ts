@@ -1,4 +1,4 @@
-export type Group = 'Terrestre' | 'Aérien';
+export type Group = 'Terrestre' | 'Aérien' | 'Ukraine';
 
 export interface Vehicle {
   id: string;
