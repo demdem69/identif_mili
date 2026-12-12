@@ -193,7 +193,7 @@ export default function Explorer({
               {countries.map(c => (
                 <Chip key={c} active={country === c} onClick={() => setCountry(c)}>
                   {c} ({vehicles.filter(v =>
-                    (group === 'Tous' || v.category === group) &&
+                    v.category === group &&
                     (sub === 'Tous' || v.subCategory === sub) &&
                     v.country === c
                   ).length})
