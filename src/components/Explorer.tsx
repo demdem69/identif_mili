@@ -40,9 +40,10 @@ export default function Explorer({
     [sources]
   );
 
+  // Types : tous les types si aucun milieu choisi, sinon ceux du milieu
   const subs = useMemo(() => {
-    if (group === 'Tous') return [];
-    return sources.filter(s => s.group === group).map(s => s.sub);
+    const list = group === 'Tous' ? sources : sources.filter(s => s.group === group);
+    return Array.from(new Set(list.map(s => s.sub)));
   }, [group, sources]);
 
   const activeSource = useMemo(() => {
@@ -167,12 +168,19 @@ export default function Explorer({
           {subs.length > 0 && (
             <div className="flex gap-2 overflow-x-auto pb-1 flex-1 [scrollbar-width:thin]">
               <Chip active={sub === 'Tous'} onClick={() => { setSub('Tous'); setCountry('Tous'); }}>
-                Tous{loadedCountForGroup(vehicles, group)}
+                Tous ({vehicles.filter(v =>
+                  (group === 'Tous' || v.category === group) &&
+                  (country === 'Tous' || v.country === country)
+                ).length})
               </Chip>
-              {sources.filter(s => s.group === group).map(s => {
+              {(group === 'Tous' ? sources : sources.filter(s => s.group === group)).map(s => {
                 const loaded = loadedKeys.has(keyOf(s));
                 const loading = loadingKeys.has(keyOf(s));
-                const count = vehicles.filter(v => v.category === s.group && v.subCategory === s.sub).length;
+                const count = vehicles.filter(v =>
+                  (group === 'Tous' || v.category === group) &&
+                  (country === 'Tous' || v.country === country) &&
+                  v.subCategory === s.sub
+                ).length;
                 return (
                   <Chip key={keyOf(s)} active={sub === s.sub} onClick={() => { setSub(s.sub); setCountry('Tous'); }}>
                     {s.sub}
@@ -185,15 +193,18 @@ export default function Explorer({
             </div>
           )}
 
-          {group !== 'Tous' && countries.length > 0 && (
+          {countries.length > 0 && (
             <div className="flex gap-2 overflow-x-auto pb-1 [scrollbar-width:thin]">
               <Chip active={country === 'Tous'} onClick={() => setCountry('Tous')}>
-                Tous les pays ({filtered.length})
+                Tous les pays ({vehicles.filter(v =>
+                  (group === 'Tous' || v.category === group) &&
+                  (sub === 'Tous' || v.subCategory === sub)
+                ).length})
               </Chip>
               {countries.map(c => (
                 <Chip key={c} active={country === c} onClick={() => setCountry(c)}>
                   {c} ({vehicles.filter(v =>
-                    v.category === group &&
+                    (group === 'Tous' || v.category === group) &&
                     (sub === 'Tous' || v.subCategory === sub) &&
                     v.country === c
                   ).length})
@@ -380,11 +391,6 @@ export default function Explorer({
       )}
     </div>
   );
-}
-
-function loadedCountForGroup(vehicles: Vehicle[], group: string) {
-  if (group === 'Tous') return vehicles.length;
-  return vehicles.filter(v => v.category === group).length;
 }
 
 function Chip({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) {
