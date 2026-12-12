@@ -5,7 +5,7 @@ const WP_API = 'https://en.wikipedia.org/w/api.php';
 const WD_API = 'https://www.wikidata.org/w/api.php';
 const COMMONS_API = 'https://commons.wikimedia.org/w/api.php';
 
-const DB_CACHE_KEY = 'mili_veh_cache_v3';
+const DB_CACHE_KEY = 'mili_veh_cache_v4';
 const DB_CACHE_TTL = 24 * 3600 * 1000;
 const PHOTO_CACHE_PREFIX = 'mili_photos_';
 const PHOTO_CACHE_TTL = 7 * 24 * 3600 * 1000;
@@ -70,7 +70,7 @@ async function fetchPagesMeta(titles: string[]): Promise<Map<string, PageMeta>> 
       prop: 'pageimages|pageprops|extracts|images',
       exintro: '1',
       explaintext: '1',
-      exsentences: '3',
+      exsentences: '5',
       pithumbsize: '800',
       imlimit: '500',
       redirects: '1',
