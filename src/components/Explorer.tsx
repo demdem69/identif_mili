@@ -1,10 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import type { Group, Vehicle } from '../types';
+import type { Group, Vehicle, VehicleSource } from '../types';
 import { fetchVehiclePhotos } from '../lib/wikipedia';
 
 interface ExplorerProps {
   vehicles: Vehicle[];
+  sources: VehicleSource[];
+  loadedKeys: Set<string>;
+  loadingKeys: Set<string>;
+  allProgress: { done: number; total: number; label: string } | null;
+  onLoadSource: (src: VehicleSource) => Promise<Vehicle[]>;
+  onLoadAll: () => void;
 }
 
 const groupChipClass = (g: string) =>
@@ -14,14 +20,13 @@ const groupChipClass = (g: string) =>
       ? 'bg-sky-400/15 text-sky-300 border-sky-400/20'
       : 'bg-yellow-400/15 text-yellow-300 border-yellow-400/20';
 
-export default function Explorer({ vehicles }: ExplorerProps) {
+const keyOf = (src: VehicleSource) => `${src.group}::${src.sub}`;
+
+export default function Explorer({
+  vehicles, sources, loadedKeys, loadingKeys, allProgress, onLoadSource, onLoadAll,
+}: ExplorerProps) {
   const [search, setSearch] = useState('');
   const [group, setGroup] = useState<Group | 'Tous'>('Tous');
-
-  const groupOptions = useMemo(
-    () => ['Tous', ...Array.from(new Set(vehicles.map(v => v.category)))] as (Group | 'Tous')[],
-    [vehicles]
-  );
   const [sub, setSub] = useState('Tous');
   const [selected, setSelected] = useState<Vehicle | null>(null);
   const [photos, setPhotos] = useState<string[]>([]);
@@ -29,10 +34,30 @@ export default function Explorer({ vehicles }: ExplorerProps) {
   const [imgIdx, setImgIdx] = useState(0);
   const scrollRef = useRef(0);
 
+  const groupOptions = useMemo(
+    () => ['Tous', ...Array.from(new Set(sources.map(s => s.group)))] as (Group | 'Tous')[],
+    [sources]
+  );
+
   const subs = useMemo(() => {
     if (group === 'Tous') return [];
-    return Array.from(new Set(vehicles.filter(v => v.category === group).map(v => v.subCategory))).sort();
-  }, [group, vehicles]);
+    return sources.filter(s => s.group === group).map(s => s.sub);
+  }, [group, sources]);
+
+  const activeSource = useMemo(() => {
+    if (group === 'Tous' || sub === 'Tous') return null;
+    return sources.find(s => s.group === group && s.sub === sub) ?? null;
+  }, [group, sub, sources]);
+
+  // Chargement à la demande du deck sélectionné
+  useEffect(() => {
+    if (!activeSource) return;
+    const key = keyOf(activeSource);
+    if (!loadedKeys.has(key) && !loadingKeys.has(key)) void onLoadSource(activeSource);
+  }, [activeSource, loadedKeys, loadingKeys, onLoadSource]);
+
+  const activeLoading = activeSource ? loadingKeys.has(keyOf(activeSource)) : false;
+  const activeLoaded = activeSource ? loadedKeys.has(keyOf(activeSource)) : true;
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -46,6 +71,8 @@ export default function Explorer({ vehicles }: ExplorerProps) {
       return okSearch && okGroup && okSub;
     });
   }, [vehicles, search, group, sub]);
+
+  const unloadedCount = sources.filter(s => !loadedKeys.has(keyOf(s))).length;
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -67,7 +94,7 @@ export default function Explorer({ vehicles }: ExplorerProps) {
       setPhotosLoading(true);
       fetchVehiclePhotos(selected)
         .then(setPhotos)
-        .catch(() => setPhotos(selected.thumbnail ? [selected.thumbnail] : []))
+        .catch(() => setPhotos(selected.imageUrls.length ? selected.imageUrls : (selected.thumbnail ? [selected.thumbnail] : [])))
         .finally(() => setPhotosLoading(false));
     } else {
       document.body.style.overflow = '';
@@ -78,11 +105,24 @@ export default function Explorer({ vehicles }: ExplorerProps) {
 
   return (
     <div className="max-w-6xl mx-auto px-4 pt-8 pb-16 animate-fade-up">
-      <div className="mb-8">
-        <h2 className="font-display text-3xl sm:text-4xl font-bold tracking-tight mb-1">Explorer la base</h2>
-        <p className="text-zinc-500 text-sm">
-          {filtered.length} véhicule{filtered.length > 1 ? 's' : ''} · source Wikipédia / Commons
-        </p>
+      <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h2 className="font-display text-3xl sm:text-4xl font-bold tracking-tight mb-1">Explorer la base</h2>
+          <p className="text-zinc-500 text-sm">
+            {filtered.length} véhicule{filtered.length > 1 ? 's' : ''} chargé{filtered.length > 1 ? 's' : ''} · source Wikipédia / Commons
+          </p>
+        </div>
+        {unloadedCount > 0 && (
+          <button
+            onClick={onLoadAll}
+            disabled={allProgress !== null}
+            className="px-5 py-2.5 rounded-full bg-white/5 border border-white/10 text-[11px] font-bold uppercase tracking-widest text-zinc-300 hover:border-accent/50 hover:text-accent transition-all disabled:opacity-40 active:scale-95"
+          >
+            {allProgress
+              ? `Chargement… ${allProgress.done}/${allProgress.total}`
+              : `Charger toute la base (${unloadedCount} decks restants)`}
+          </button>
+        )}
       </div>
 
       <div className="glass border border-white/5 rounded-3xl p-3 sm:p-4 mb-8 flex flex-col gap-3">
@@ -93,7 +133,7 @@ export default function Explorer({ vehicles }: ExplorerProps) {
           <input
             value={search}
             onChange={e => setSearch(e.target.value)}
-            placeholder="Rechercher un véhicule, un pays…"
+            placeholder="Rechercher dans les véhicules chargés…"
             className="w-full bg-white/5 border border-white/5 rounded-2xl pl-11 pr-4 py-3 text-sm outline-none focus:border-accent/50 focus:bg-white/[0.07] transition-colors placeholder:text-zinc-600"
           />
         </div>
@@ -115,16 +155,47 @@ export default function Explorer({ vehicles }: ExplorerProps) {
 
           {subs.length > 0 && (
             <div className="flex gap-2 overflow-x-auto pb-1 flex-1 [scrollbar-width:thin]">
-              <Chip active={sub === 'Tous'} onClick={() => setSub('Tous')}>Tous</Chip>
-              {subs.map(s => <Chip key={s} active={sub === s} onClick={() => setSub(s)}>{s}</Chip>)}
+              <Chip active={sub === 'Tous'} onClick={() => setSub('Tous')}>
+                Tous{loadedCountForGroup(vehicles, group)}
+              </Chip>
+              {sources.filter(s => s.group === group).map(s => {
+                const loaded = loadedKeys.has(keyOf(s));
+                const loading = loadingKeys.has(keyOf(s));
+                const count = vehicles.filter(v => v.category === s.group && v.subCategory === s.sub).length;
+                return (
+                  <Chip key={keyOf(s)} active={sub === s.sub} onClick={() => setSub(s.sub)}>
+                    {s.sub}
+                    <span className={`ml-1.5 text-[9px] ${loaded ? 'text-accent' : 'text-zinc-600'}`}>
+                      {loading ? '…' : loaded ? count : '○'}
+                    </span>
+                  </Chip>
+                );
+              })}
             </div>
           )}
         </div>
       </div>
 
+      {activeSource && !activeLoaded && (
+        <div className="mb-6 flex items-center gap-3 rounded-2xl border border-accent/20 bg-accent/5 px-5 py-4 text-sm text-zinc-300">
+          <span className="w-4 h-4 rounded-full border-2 border-accent/30 border-t-accent animate-spin shrink-0" />
+          {activeLoading
+            ? `Chargement du deck « ${activeSource.sub} » depuis Wikipédia…`
+            : `Cliquez pour charger le deck « ${activeSource.sub} »`}
+          {!activeLoading && (
+            <button
+              onClick={() => onLoadSource(activeSource)}
+              className="ml-auto px-4 py-1.5 rounded-full bg-accent text-ink text-[10px] font-bold uppercase tracking-widest active:scale-95"
+            >
+              Charger
+            </button>
+          )}
+        </div>
+      )}
+
       {filtered.length === 0 ? (
         <div className="py-24 text-center border border-dashed border-white/10 rounded-3xl text-zinc-600 text-xs font-bold uppercase tracking-[0.3em]">
-          Aucun résultat
+          {activeSource && !activeLoaded ? 'Deck en attente de chargement' : 'Aucun véhicule chargé pour ce filtre'}
         </div>
       ) : (
         <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-3 sm:gap-5">
@@ -257,6 +328,11 @@ export default function Explorer({ vehicles }: ExplorerProps) {
       )}
     </div>
   );
+}
+
+function loadedCountForGroup(vehicles: Vehicle[], group: string) {
+  if (group === 'Tous') return vehicles.length;
+  return vehicles.filter(v => v.category === group).length;
 }
 
 function Chip({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) {

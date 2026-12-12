@@ -5,8 +5,8 @@ const WP_API = 'https://en.wikipedia.org/w/api.php';
 const WD_API = 'https://www.wikidata.org/w/api.php';
 const COMMONS_API = 'https://commons.wikimedia.org/w/api.php';
 
-const DB_CACHE_KEY = 'mili_veh_cache_v7';
-const DB_CACHE_TTL = 24 * 3600 * 1000;
+const SRC_CACHE_PREFIX = 'mili_src_v1_';
+const SRC_CACHE_TTL = 24 * 3600 * 1000;
 const PHOTO_CACHE_PREFIX = 'mili_photos_';
 const PHOTO_CACHE_TTL = 7 * 24 * 3600 * 1000;
 const STATS_KEY = 'mili_stats_v1';
@@ -227,88 +227,92 @@ async function fetchCommonsPhotos(commonsCategory: string): Promise<string[]> {
 }
 
 /**
- * Construit la base de véhicules en interrogeant Wikipédia en direct.
- * Chargement PROGRESSIF : onVehicles est appelé à chaque lot de catégories
- * pour que l'interface se remplisse au fur et à mesure.
- * Cache localStorage 24h uniquement pour alléger les rechargements.
+ * Charge UN deck (une catégorie source) en interrogeant Wikipédia en direct.
+ * Cache localStorage 24h par source pour éviter tout rechargement au refresh.
  */
-export async function buildVehicleDB(
-  onProgress?: (done: number, total: number, label: string) => void,
-  onVehicles?: (vehicles: Vehicle[]) => void
-): Promise<Vehicle[]> {
+export async function loadSourceVehicles(src: (typeof VEHICLE_SOURCES)[number]): Promise<Vehicle[]> {
+  const cacheKey = SRC_CACHE_PREFIX + slugify(src.category);
   try {
-    const cached = localStorage.getItem(DB_CACHE_KEY);
+    const cached = localStorage.getItem(cacheKey);
     if (cached) {
       const parsed = JSON.parse(cached);
-      if (parsed?.ts && Date.now() - parsed.ts < DB_CACHE_TTL && Array.isArray(parsed.vehicles)) {
-        onProgress?.(VEHICLE_SOURCES.length, VEHICLE_SOURCES.length, 'cache');
+      if (parsed?.ts && Date.now() - parsed.ts < SRC_CACHE_TTL && Array.isArray(parsed.vehicles)) {
         return parsed.vehicles as Vehicle[];
       }
     }
   } catch { /* cache illisible */ }
 
+  const titles = Array.from(new Set(await fetchCategoryTree(src.category, 1)));
+  if (titles.length === 0) return [];
+
+  const meta = await fetchPagesMeta(titles);
+  const imageUrlMap = await fetchImageUrls(
+    Array.from(new Set(Array.from(meta.values()).flatMap(m => m.images ?? [])))
+  );
+  const qids = Array.from(meta.values()).map(m => m.qid).filter((q): q is string => !!q);
+  const claims = await fetchWikidataClaims(qids);
+  const countryLabels = await fetchLabels(Array.from(new Set(
+    Array.from(claims.values()).map(c => c.countryQid).filter((q): q is string => !!q)
+  )));
+
+  const vehicles: Vehicle[] = [];
+  for (const [title, m] of meta.entries()) {
+    const claim = m.qid ? claims.get(m.qid) : undefined;
+    const articleImages = (m.images ?? [])
+      .map(t => imageUrlMap.get(t))
+      .filter((u): u is string => !!u);
+    const imageUrls = Array.from(new Set([m.thumbnail, ...articleImages].filter((u): u is string => !!u)));
+    if (imageUrls.length === 0) continue; // pas de fiche sans image
+    vehicles.push({
+      id: slugify(title),
+      name: m.title.replace(/\s*\(.*?\)\s*/g, ' ').replace(/\s+/g, ' ').trim(),
+      category: src.group,
+      subCategory: src.sub,
+      country: claim?.countryQid ? countryLabels.get(claim.countryQid) || '' : '',
+      description: m.extract || '',
+      thumbnail: m.thumbnail || '',
+      imageUrls,
+      commonsCategory: claim?.commonsCategory,
+      pageUrl: `https://en.wikipedia.org/wiki/${encodeURIComponent(title.replace(/ /g, '_'))}`,
+    });
+  }
+
+  vehicles.sort((a, b) => a.name.localeCompare(b.name, 'en'));
+
+  try {
+    localStorage.setItem(cacheKey, JSON.stringify({ ts: Date.now(), vehicles }));
+  } catch { /* quota: reste en mémoire */ }
+
+  return vehicles;
+}
+
+/**
+ * Charge TOUTES les sources progressivement (bouton « tout charger »),
+ * en réutilisant le cache par source.
+ */
+export async function buildVehicleDB(
+  onProgress?: (done: number, total: number, label: string) => void,
+  onVehicles?: (vehicles: Vehicle[]) => void
+): Promise<Vehicle[]> {
   const vehicles: Vehicle[] = [];
   const seen = new Set<string>();
   let done = 0;
 
-  const buildChunk = async (src: (typeof VEHICLE_SOURCES)[number]) => {
-    try {
-      const titles = Array.from(new Set(await fetchCategoryTree(src.category, 1)))
-        .filter(t => !seen.has(t));
-      titles.forEach(t => seen.add(t));
-      if (titles.length === 0) return;
-
-      const meta = await fetchPagesMeta(titles);
-
-      const imageUrlMap = await fetchImageUrls(
-        Array.from(new Set(Array.from(meta.values()).flatMap(m => m.images ?? [])))
-      );
-
-      const qids = Array.from(meta.values()).map(m => m.qid).filter((q): q is string => !!q);
-      const claims = await fetchWikidataClaims(qids);
-      const countryLabels = await fetchLabels(Array.from(new Set(
-        Array.from(claims.values()).map(c => c.countryQid).filter((q): q is string => !!q)
-      )));
-
-      for (const [title, m] of meta.entries()) {
-        const claim = m.qid ? claims.get(m.qid) : undefined;
-        const articleImages = (m.images ?? [])
-          .map(t => imageUrlMap.get(t))
-          .filter((u): u is string => !!u);
-        const imageUrls = Array.from(new Set([m.thumbnail, ...articleImages].filter((u): u is string => !!u)));
-        if (imageUrls.length === 0) continue; // pas de fiche sans image
-        vehicles.push({
-          id: slugify(title),
-          name: m.title.replace(/\s*\(.*?\)\s*/g, ' ').replace(/\s+/g, ' ').trim(),
-          category: src.group,
-          subCategory: src.sub,
-          country: claim?.countryQid ? countryLabels.get(claim.countryQid) || '' : '',
-          description: m.extract || '',
-          thumbnail: m.thumbnail || '',
-          imageUrls,
-          commonsCategory: claim?.commonsCategory,
-          pageUrl: `https://en.wikipedia.org/wiki/${encodeURIComponent(title.replace(/ /g, '_'))}`,
-        });
-      }
-    } catch (e) {
-      console.warn('Catégorie ignorée:', src.category, e);
-    } finally {
-      done++;
-      onProgress?.(done, VEHICLE_SOURCES.length, src.sub);
-      onVehicles?.([...vehicles]);
-    }
-  };
-
   for (let i = 0; i < VEHICLE_SOURCES.length; i += 3) {
-    await Promise.all(VEHICLE_SOURCES.slice(i, i + 3).map(buildChunk));
+    await Promise.all(VEHICLE_SOURCES.slice(i, i + 3).map(async src => {
+      try {
+        const vs = await loadSourceVehicles(src);
+        for (const v of vs) if (!seen.has(v.id)) { seen.add(v.id); vehicles.push(v); }
+      } catch (e) {
+        console.warn('Catégorie ignorée:', src.category, e);
+      } finally {
+        done++;
+        vehicles.sort((a, b) => a.name.localeCompare(b.name, 'en'));
+        onProgress?.(done, VEHICLE_SOURCES.length, src.sub);
+        onVehicles?.([...vehicles]);
+      }
+    }));
   }
-
-  vehicles.sort((a, b) => a.name.localeCompare(b.name, 'en'));
-  onVehicles?.(vehicles);
-
-  try {
-    localStorage.setItem(DB_CACHE_KEY, JSON.stringify({ ts: Date.now(), vehicles }));
-  } catch { /* quota: la base reste en mémoire */ }
 
   return vehicles;
 }

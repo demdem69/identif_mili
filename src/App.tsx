@@ -1,30 +1,64 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import Navbar from './components/Navbar';
 import Home from './components/Home';
 import Explorer from './components/Explorer';
 import Revision from './components/Revision';
-import { buildVehicleDB, getAllStats } from './lib/wikipedia';
-import type { Vehicle, View } from './types';
+import { buildVehicleDB, getAllStats, loadSourceVehicles } from './lib/wikipedia';
+import { VEHICLE_SOURCES } from './data/sources';
+import type { Vehicle, VehicleSource, View } from './types';
 
 export default function App() {
   const [view, setView] = useState<View>('home');
   const [vehicles, setVehicles] = useState<Vehicle[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [progress, setProgress] = useState({ done: 0, total: 0, label: '' });
+  const [loadedKeys, setLoadedKeys] = useState<Set<string>>(new Set());
+  const [loadingKeys, setLoadingKeys] = useState<Set<string>>(new Set());
+  const [allProgress, setAllProgress] = useState<{ done: number; total: number; label: string } | null>(null);
+  const inflightRef = useRef<Map<string, Promise<Vehicle[]>>>(new Map());
+  const loadedRef = useRef<Set<string>>(new Set());
 
-  // Chargement paresseux et PROGRESSIF de la base (Wikipédia) à la première navigation
-  useEffect(() => {
-    if (view !== 'explorer' && view !== 'revision') return;
-    if (loading) return;
-    setLoading(true);
+  const sourceKey = (src: VehicleSource) => `${src.group}::${src.sub}`;
+
+  /** Charge un deck à la demande (cache 24h par source) et fusionne dans l'état. */
+  const loadSource = useCallback((src: VehicleSource): Promise<Vehicle[]> => {
+    const key = sourceKey(src);
+    if (loadedRef.current.has(key)) return Promise.resolve([]);
+    const inflight = inflightRef.current.get(key);
+    if (inflight) return inflight;
+
+    setLoadingKeys(prev => new Set(prev).add(key));
+    const p = loadSourceVehicles(src)
+      .then(vs => {
+        loadedRef.current.add(key);
+        setLoadedKeys(new Set(loadedRef.current));
+        setVehicles(prev => {
+          const ids = new Set(prev.map(v => v.id));
+          return [...prev, ...vs.filter(v => !ids.has(v.id))];
+        });
+        return vs;
+      })
+      .finally(() => {
+        inflightRef.current.delete(key);
+        setLoadingKeys(prev => { const n = new Set(prev); n.delete(key); return n; });
+      });
+    inflightRef.current.set(key, p);
+    return p;
+  }, []);
+
+  /** Charge progressivement TOUTE la base (bouton « tout charger »). */
+  const loadAll = useCallback(() => {
+    setAllProgress({ done: 0, total: VEHICLE_SOURCES.length, label: '' });
     buildVehicleDB(
-      (done, total, label) => setProgress({ done, total, label }),
-      (batch) => setVehicles(batch) // la vue se remplit au fur et à mesure
-    )
-      .catch(err => console.error('Erreur chargement Wikipédia:', err))
-      .finally(() => setLoading(false));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [view]);
+      (done, total, label) => setAllProgress({ done, total, label }),
+      (batch) => setVehicles(batch)
+    ).then(batch => {
+      setVehicles(batch);
+      setLoadedKeys(new Set(VEHICLE_SOURCES.map(sourceKey)));
+      setAllProgress(null);
+    }).catch(err => {
+      console.error('Erreur chargement global:', err);
+      setAllProgress(null);
+    });
+  }, []);
 
   const accuracy = useMemo(() => {
     const stats = getAllStats();
@@ -34,10 +68,7 @@ export default function App() {
     return reviews > 0 ? Math.round((correct / reviews) * 100) : null;
   }, [view]);
 
-  const deckCount = useMemo(
-    () => new Set(vehicles.map(v => `${v.category}::${v.subCategory}`)).size,
-    [vehicles]
-  );
+  const deckCount = VEHICLE_SOURCES.length;
 
   return (
     <div className="min-h-screen bg-ink text-zinc-100 font-sans">
@@ -47,34 +78,39 @@ export default function App() {
         {view === 'home' && (
           <Home
             totalVehicles={vehicles.length}
-            deckCount={deckCount || 33}
+            deckCount={deckCount}
             accuracy={accuracy}
-            loading={loading}
+            loading={loadingKeys.size > 0}
             onNavigate={setView}
           />
         )}
 
-        {(view === 'explorer' || view === 'revision') && vehicles.length === 0 && (
-          <div className="max-w-md mx-auto px-4 pt-32 text-center animate-fade-up">
-            <span className="w-12 h-12 mx-auto mb-8 block rounded-full border-2 border-white/10 border-t-accent animate-spin" />
-            <h2 className="font-display text-2xl font-bold tracking-tight mb-2">Connexion à Wikipédia</h2>
-            <p className="text-zinc-500 text-sm font-mono">
-              {progress.total > 0
-                ? `${progress.done}/${progress.total} catégories — ${progress.label}`
-                : 'Interrogation des API Wikipedia / Wikidata / Commons…'}
-            </p>
-          </div>
+        {view === 'explorer' && (
+          <Explorer
+            vehicles={vehicles}
+            sources={VEHICLE_SOURCES}
+            loadedKeys={loadedKeys}
+            loadingKeys={loadingKeys}
+            allProgress={allProgress}
+            onLoadSource={loadSource}
+            onLoadAll={loadAll}
+          />
         )}
 
-        {view === 'explorer' && vehicles.length > 0 && <Explorer vehicles={vehicles} />}
-        {view === 'revision' && vehicles.length > 0 && (
-          <Revision vehicles={vehicles} />
+        {view === 'revision' && (
+          <Revision
+            vehicles={vehicles}
+            sources={VEHICLE_SOURCES}
+            loadedKeys={loadedKeys}
+            loadingKeys={loadingKeys}
+            onLoadSource={loadSource}
+          />
         )}
       </main>
 
       <footer className="border-t border-white/5 py-8 text-center">
         <p className="text-[9px] font-mono uppercase tracking-[0.3em] text-zinc-600">
-          Données : Wikipédia · Wikidata · Wikimedia Commons — aucune base locale
+          Données : Wikipédia · Wikidata · Wikimedia Commons — chargées par deck, aucune base locale
         </p>
       </footer>
     </div>

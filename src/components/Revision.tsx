@@ -1,17 +1,23 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import type { Deck, Vehicle } from '../types';
+import type { Deck, Vehicle, VehicleSource } from '../types';
 import { fetchVehiclePhotos, recordResult } from '../lib/wikipedia';
 
 interface RevisionProps {
   vehicles: Vehicle[];
+  sources: VehicleSource[];
+  loadedKeys: Set<string>;
+  loadingKeys: Set<string>;
+  onLoadSource: (src: VehicleSource) => Promise<Vehicle[]>;
 }
 
 const DECKS_KEY = 'mili_decks_v1';
 const subKey = (g: string, s: string) => `${g}::${s}`;
+const keyOf = (src: VehicleSource) => subKey(src.group, src.sub);
 
-export default function Revision({ vehicles }: RevisionProps) {
+export default function Revision({ vehicles, sources, loadedKeys, loadingKeys, onLoadSource }: RevisionProps) {
   const [mode, setMode] = useState<'config' | 'session' | 'done'>('config');
   const [tab, setTab] = useState<'decks' | 'packs'>('decks');
+  const [starting, setStarting] = useState(false);
 
   const [selGroups, setSelGroups] = useState<string[]>([]);
   const [selSubs, setSelSubs] = useState<string[]>([]);
@@ -30,16 +36,14 @@ export default function Revision({ vehicles }: RevisionProps) {
   const [backIdx, setBackIdx] = useState(0);
   const [score, setScore] = useState({ good: 0, total: 0 });
 
-  const groups = useMemo(() => Array.from(new Set(vehicles.map(v => v.category))).sort(), [vehicles]);
+  const groups = useMemo(() => Array.from(new Set(sources.map(s => s.group))).sort(), [sources]);
 
-  const subs = useMemo(() => {
+  const availableSubs = useMemo(() => {
     if (selGroups.length === 0) return [];
-    const keys = new Set<string>();
-    for (const v of vehicles) {
-      if (selGroups.includes(v.category)) keys.add(subKey(v.category, v.subCategory));
-    }
-    return Array.from(keys).sort((a, b) => a.localeCompare(b, 'fr'));
-  }, [vehicles, selGroups]);
+    return Array.from(new Set(
+      sources.filter(s => selGroups.includes(s.group)).map(s => subKey(s.group, s.sub))
+    )).sort((a, b) => a.localeCompare(b, 'fr'));
+  }, [sources, selGroups]);
 
   useEffect(() => {
     try {
@@ -57,7 +61,7 @@ export default function Revision({ vehicles }: RevisionProps) {
       setter(urls);
       if (random && urls.length > 0) setFrontIdx(Math.floor(Math.random() * urls.length));
     } catch {
-      setter(v.thumbnail ? [v.thumbnail] : []);
+      setter(v.imageUrls.length ? v.imageUrls : (v.thumbnail ? [v.thumbnail] : []));
     }
   }, []);
 
@@ -100,29 +104,46 @@ export default function Revision({ vehicles }: RevisionProps) {
     setDeckName('');
   };
 
-  const resolve = (deck?: Deck): Vehicle[] => {
+  const resolve = (pool: Vehicle[], deck?: Deck): Vehicle[] => {
     const g = deck ? deck.groupNames : selGroups;
     const s = deck ? deck.subKeys : selSubs;
     const ids = deck ? deck.itemIds : selIds;
     const combined = [
-      ...vehicles.filter(v => g.includes(v.category)),
-      ...vehicles.filter(v => s.includes(subKey(v.category, v.subCategory))),
-      ...vehicles.filter(v => ids.includes(v.id)),
+      ...pool.filter(v => g.includes(v.category)),
+      ...pool.filter(v => s.includes(subKey(v.category, v.subCategory))),
+      ...pool.filter(v => ids.includes(v.id)),
     ];
     return Array.from(new Map(combined.map(v => [v.id, v])).values());
   };
 
-  const start = (deck?: Deck) => {
-    const list = resolve(deck);
-    if (!list.length) return alert('Sélection vide.');
-    setQueue([...list].sort(() => Math.random() - 0.5));
-    setIdx(0);
-    setFlipped(false);
-    setBusy(false);
-    setFrontPhotos([]);
-    setBackPhotos([]);
-    setScore({ good: 0, total: 0 });
-    setMode('session');
+  /** Charge à la demande les decks sélectionnés puis démarre la session. */
+  const start = async (deck?: Deck) => {
+    const gNames = deck ? deck.groupNames : selGroups;
+    const sKeys = deck ? deck.subKeys : selSubs;
+
+    const needed = sources.filter(s => {
+      const inGroup = gNames.includes(s.group);
+      const inSub = sKeys.includes(keyOf(s));
+      return inGroup || inSub;
+    });
+
+    setStarting(true);
+    try {
+      const loaded = (await Promise.all(needed.map(s => onLoadSource(s)))).flat();
+      const pool = [...vehicles, ...loaded];
+      const list = resolve(pool, deck);
+      if (!list.length) { alert('Sélection vide.'); return; }
+      setQueue([...list].sort(() => Math.random() - 0.5));
+      setIdx(0);
+      setFlipped(false);
+      setBusy(false);
+      setFrontPhotos([]);
+      setBackPhotos([]);
+      setScore({ good: 0, total: 0 });
+      setMode('session');
+    } finally {
+      setStarting(false);
+    }
   };
 
   const rate = async (good: boolean) => {
@@ -188,7 +209,7 @@ export default function Revision({ vehicles }: RevisionProps) {
           </button>
         </div>
         <div className="h-1.5 rounded-full bg-white/5 overflow-hidden mb-6">
-          <div className="h-full bg-accent rounded-full transition-all duration-500" style={{ width: `${((idx) / queue.length) * 100}%` }} />
+          <div className="h-full bg-accent rounded-full transition-all duration-500" style={{ width: `${(idx / queue.length) * 100}%` }} />
         </div>
 
         <div className="flip-scene">
@@ -295,7 +316,9 @@ export default function Revision({ vehicles }: RevisionProps) {
     <div className="max-w-3xl mx-auto px-4 pt-8 pb-16 animate-fade-up">
       <div className="mb-8">
         <h2 className="font-display text-3xl sm:text-4xl font-bold tracking-tight mb-1">Révision</h2>
-        <p className="text-zinc-500 text-sm">Choisissez un deck — une photo aléatoire par véhicule, tirée de Wikimedia Commons.</p>
+        <p className="text-zinc-500 text-sm">
+          Choisissez un deck — il est chargé depuis Wikipédia à la demande, puis une photo aléatoire par véhicule est tirée de Wikimedia Commons.
+        </p>
       </div>
 
       <div className="flex gap-1 bg-white/5 border border-white/5 rounded-full p-1 w-fit mb-8">
@@ -343,20 +366,27 @@ export default function Revision({ vehicles }: RevisionProps) {
               <p className="text-xs text-zinc-600 bg-white/[0.03] border border-white/5 rounded-2xl px-4 py-3">Sélectionnez d'abord un milieu.</p>
             ) : (
               <div className="flex gap-2 flex-wrap">
-                {subs.map(key => {
-                  const [, s] = key.split('::');
+                {availableSubs.map(key => {
+                  const [g, s] = key.split('::');
+                  const src = sources.find(x => x.group === g && x.sub === s);
+                  const loaded = loadedKeys.has(key);
+                  const loading = loadingKeys.has(key);
+                  const count = vehicles.filter(v => v.category === g && v.subCategory === s).length;
                   const active = selSubs.includes(key);
                   return (
                     <button
                       key={key}
                       onClick={() => toggle(selSubs, setSelSubs, key)}
-                      className={`px-4 py-2 rounded-full border text-[11px] font-semibold transition-all ${
+                      className={`px-4 py-2 rounded-full border text-[11px] font-semibold transition-all flex items-center gap-1.5 ${
                         active
                           ? 'bg-accent text-ink border-accent'
                           : 'bg-white/5 text-zinc-400 border-white/5 hover:border-white/15 hover:text-zinc-100'
                       }`}
                     >
+                      <span className={`w-1.5 h-1.5 rounded-full ${loaded ? 'bg-accent' : loading ? 'bg-yellow-400 animate-pulse' : 'bg-zinc-600'}`} />
                       {s}
+                      {loaded && <span className="text-[9px] opacity-70">{count}</span>}
+                      {src && !loaded && !loading && <span className="text-[9px] opacity-50">○</span>}
                     </button>
                   );
                 })}
@@ -365,7 +395,7 @@ export default function Revision({ vehicles }: RevisionProps) {
           </section>
 
           <section>
-            <h3 className="text-[10px] font-mono uppercase tracking-[0.3em] text-zinc-500 mb-3">Véhicules spécifiques</h3>
+            <h3 className="text-[10px] font-mono uppercase tracking-[0.3em] text-zinc-500 mb-3">Véhicules spécifiques (parmi ceux chargés)</h3>
             <input
               value={search}
               onChange={e => setSearch(e.target.value)}
@@ -407,10 +437,10 @@ export default function Revision({ vehicles }: RevisionProps) {
             </button>
             <button
               onClick={() => start()}
-              disabled={!selGroups.length && !selSubs.length && !selIds.length}
+              disabled={starting || (!selGroups.length && !selSubs.length && !selIds.length)}
               className="px-6 py-3 rounded-xl bg-accent text-ink text-xs font-bold uppercase tracking-widest hover:shadow-[0_0_24px_rgba(163,230,53,0.4)] transition-all disabled:opacity-25 active:scale-95"
             >
-              Lancer
+              {starting ? 'Chargement…' : 'Lancer'}
             </button>
           </div>
         </div>
@@ -438,9 +468,10 @@ export default function Revision({ vehicles }: RevisionProps) {
               </div>
               <button
                 onClick={() => start(d)}
-                className="mt-auto py-3 rounded-xl bg-white/5 border border-white/10 text-xs font-bold uppercase tracking-widest text-zinc-200 hover:bg-accent hover:text-ink hover:border-accent transition-all active:scale-95"
+                disabled={starting}
+                className="mt-auto py-3 rounded-xl bg-white/5 border border-white/10 text-xs font-bold uppercase tracking-widest text-zinc-200 hover:bg-accent hover:text-ink hover:border-accent transition-all active:scale-95 disabled:opacity-40"
               >
-                Lancer
+                {starting ? 'Chargement…' : 'Lancer'}
               </button>
             </div>
           ))}
